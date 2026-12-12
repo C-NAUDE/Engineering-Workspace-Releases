@@ -51,3 +51,6 @@ The program performs calculations on your computer. The application is free, but
 
 [Report a problem or suggest a feature](https://github.com/C-NAUDE/Engineering-Workspace-Releases/issues). When reporting a calculation problem, include the exact input, output, verification status and app version. Avoid sharing private calculations unless you choose to.
 
+## Contributors
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md) for contributor acknowledgements.
