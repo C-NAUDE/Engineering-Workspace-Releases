@@ -1,191 +1,210 @@
 (() => {
-  const svgNS = "http://www.w3.org/2000/svg";
-  const cumulative = document.getElementById("batch-time-chart");
+  const chart = document.getElementById("batch-time-chart");
+  const scaleSelect = document.getElementById("batch-time-scale");
   const familyChart = document.getElementById("family-time-chart");
+  const clockBars = document.getElementById("batch-clock-bars");
   const batchBody = document.querySelector("#batch-summary-table tbody");
   const familyBody = document.querySelector("#family-summary-table tbody");
-  const scaleSelect = document.getElementById("batch-time-scale");
-  if (!cumulative || !familyChart || !batchBody || !familyBody) return;
+  if (!chart || !batchBody || !familyBody) return;
 
-  const svgElement = (tag, attrs = {}, label = "") => {
-    const element = document.createElementNS(svgNS, tag);
-    for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value));
-    if (label) element.textContent = label;
-    return element;
+  const ns = "http://www.w3.org/2000/svg";
+  const fmt = (number, digits = 2) => Number(number).toLocaleString("en-US", { maximumFractionDigits: digits });
+  const element = (name, attributes, label) => {
+    const node = document.createElementNS(ns, name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+    if (label !== undefined) node.textContent = label;
+    return node;
   };
-  const tableCell = (text, className = "") => {
-    const td = document.createElement("td");
-    td.textContent = text;
-    if (className) td.className = className;
-    return td;
+  const cell = (value) => {
+    const node = document.createElement("td");
+    node.textContent = value;
+    return node;
   };
-  const statsCell = (stats) => {
-    const td = document.createElement("td");
-    td.className = "detail-stat";
-    const main = document.createElement("span");
-    main.textContent = stats.averageMs == null ? "—" : `${fmt(stats.averageMs, 3)} ms`;
-    const detail = document.createElement("small");
-    detail.textContent = `${stats.completed}/${stats.attempted} returned${stats.timeouts ? ` · ${stats.timeouts} timed out` : ""}`;
-    td.append(main, detail);
-    return td;
-  };
-  const fmt = (value, digits = 2) => Number(value).toLocaleString("en-US", { maximumFractionDigits: digits });
-  const duration = (seconds) => seconds < 60
-    ? `${fmt(seconds, 1)} seconds`
-    : seconds < 3600
-      ? `${fmt(seconds / 60, 1)} minutes`
-      : `${Math.floor(seconds / 3600)} hours ${Math.round((seconds % 3600) / 60)} minutes`;
-  const appendText = (svg, x, y, text, className = "axis-label", anchor = "middle") => {
-    svg.append(svgElement("text", { x, y, "text-anchor": anchor, class: className }, text));
-  };
+  const addText = (x, y, label, anchor = "middle", css = "axis-label") =>
+    chart.append(element("text", { x, y, "text-anchor": anchor, class: css }, label));
 
-  function drawCumulative(data) {
-    cumulative.replaceChildren();
+  function drawClockChart(data) {
+    chart.replaceChildren();
+    const rows = data.batchRows;
     const compact = window.matchMedia("(max-width: 600px)").matches;
-    const W = compact ? 360 : 900, H = compact ? 300 : 390;
-    const left = compact ? 48 : 74, right = compact ? 10 : 24;
-    const top = compact ? 22 : 22, bottom = compact ? 48 : 58;
-    cumulative.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const plotW = W - left - right, plotH = H - top - bottom;
-    const points = data.trajectory;
-    const totalN = points.at(-1).n;
-    const maxValue = Math.max(...points.map((p) => Math.max(p.engineSeconds, p.sympySeconds)));
-    const useLog = scaleSelect?.value === "log";
-    const transform = (v) => useLog ? Math.log10(1 + v) : v;
-    const upper = Math.max(1, transform(maxValue) * 1.06);
-    const y = (v) => top + plotH - (transform(v) / upper) * plotH;
-    const x = (n) => left + (n / totalN) * plotW;
-    const ticks = useLog
-      ? (compact ? [0, 10, 1000, 10000] : [0, 1, 10, 100, 1000, 10000]).filter((v) => v <= maxValue)
-      : (compact ? [0, maxValue / 2, maxValue] : Array.from({ length: 6 }, (_, i) => maxValue * i / 5));
-    for (const v of ticks) {
-      const yy = y(v);
-      cumulative.append(svgElement("line", { x1: left, x2: W - right, y1: yy, y2: yy, class: "grid-line" }));
-      appendText(cumulative, left - (compact ? 7 : 9), yy + (compact ? 3 : 4), fmt(v, 0), compact ? "axis-label compact-axis-label" : "axis-label", "end");
+    const width = compact ? 360 : 900;
+    const height = compact ? 340 : 390;
+    const left = compact ? 43 : 66;
+    const right = compact ? 12 : 24;
+    const top = compact ? 24 : 30;
+    const bottom = compact ? 52 : 58;
+    const plotWidth = width - left - right;
+    const plotHeight = height - top - bottom;
+    const total = rows.reduce((sum, row) => sum + row.count, 0);
+    const points = [{ n: 0, one: 0, four: 0 }];
+    for (const row of rows) {
+      const previous = points.at(-1);
+      points.push({
+        n: previous.n + row.count,
+        one: previous.one + row.oneWorker.elapsedSeconds,
+        four: previous.four + row.fourWorkers.elapsedSeconds,
+      });
     }
-    const xTicks = compact
-      ? [0, Math.round(totalN / 2), totalN]
-      : [0, 1000, 2000, 3000, 4000, 5000, totalN].filter((n, i, all) => n <= totalN && all.indexOf(n) === i);
-    for (const n of xTicks) {
-      const xx = x(n);
-      cumulative.append(svgElement("line", { x1: xx, x2: xx, y1: top, y2: H - bottom, class: "grid-line" }));
-      const label = compact && n >= 1000 ? `${fmt(n / 1000, 1)}k` : fmt(n, 0);
-      appendText(cumulative, xx, H - bottom + (compact ? 15 : 23), label, compact ? "axis-label compact-axis-label" : "axis-label");
+    const logarithmic = !scaleSelect || scaleSelect.value === "log";
+    const floor = 0.01, ceiling = logarithmic ? 20000 : 12000;
+    const x = (n) => left + n / total * plotWidth;
+    const y = (seconds) => top + plotHeight - (logarithmic
+      ? (Math.log10(Math.max(floor, seconds)) - Math.log10(floor)) / (Math.log10(ceiling) - Math.log10(floor))
+      : seconds / ceiling) * plotHeight;
+    chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+    for (const seconds of (logarithmic ? [0.01, 0.1, 1, 10, 100, 1000, 10000] : [0, 2000, 4000, 6000, 8000, 10000, 12000])) {
+      const yy = y(seconds);
+      chart.append(element("line", { x1: left, x2: width - right, y1: yy, y2: yy, class: "grid-line" }));
+      addText(left - 8, yy + 4, fmt(seconds, 2), "end");
     }
-    cumulative.append(svgElement("line", { x1: left, x2: W - right, y1: H - bottom, y2: H - bottom, stroke: "#738696" }));
-    appendText(cumulative, (left + W - right) / 2, H - (compact ? 4 : 12), "Integrals processed", "axis-title");
-    cumulative.append(svgElement("text", { x: compact ? 12 : 18, y: top + plotH / 2, transform: `rotate(-90 ${compact ? 12 : 18} ${top + plotH / 2})`, class: compact ? "axis-title compact-axis-title" : "axis-title", "text-anchor": "middle" }, compact ? "Seconds" : "Summed solver time (seconds)"));
-    for (const [key, cls, color, name, shortName] of [["engineSeconds", "engine-line", "#168b7d", "Engineering Workspace", "EW"], ["sympySeconds", "sympy-line", "#3158b7", "SymPy", "SymPy"]]) {
-      const d = points.map((p, i) => `${i ? "L" : "M"}${x(p.n).toFixed(2)},${y(p[key]).toFixed(2)}`).join(" ");
-      cumulative.append(svgElement("path", { d, class: `plot-line ${cls}`, fill: "none", stroke: color, "stroke-width": 3, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-      const last = points.at(-1);
-      cumulative.append(svgElement("circle", { cx: x(last.n), cy: y(last[key]), r: 4, fill: color }));
-      const label = compact ? `${shortName} ${fmt(last[key], key === "engineSeconds" ? 1 : 0)}s` : `${name}: ${fmt(last[key], key === "engineSeconds" ? 1 : 0)} s`;
-      cumulative.append(svgElement("text", { x: W - right - (compact ? 4 : 9), y: y(last[key]) - (compact ? 9 : 10), "text-anchor": "end", class: compact ? "series-label compact-series-label" : "series-label", fill: color }, label));
+    const ticks = compact ? [0, 2000, 4000, total] : [0, 1000, 2000, 3000, 4000, 5000, total];
+    for (const count of ticks) {
+      const xx = x(count);
+      chart.append(element("line", { x1: xx, x2: xx, y1: top, y2: height - bottom, class: "grid-line" }));
+      addText(xx, height - bottom + 18, compact && count >= 1000 ? `${fmt(count / 1000, 1)}k` : fmt(count, 0), count === total ? "end" : count === 0 ? "start" : "middle");
     }
+    addText(width / 2, height - 7, "Integrals processed", "middle", "axis-title");
+    chart.append(element("text", {
+      x: compact ? 12 : 16, y: top + plotHeight / 2,
+      transform: `rotate(-90 ${compact ? 12 : 16} ${top + plotHeight / 2})`,
+      "text-anchor": "middle", class: "axis-title",
+    }, logarithmic ? "Reported seconds (log scale)" : "Reported seconds (linear scale)"));
+
+    for (const [key, color, label] of [["one", "#168b7d", "1 worker"], ["four", "#7752b5", "4 workers"]]) {
+      const path = points.map((point, index) => `${index ? "L" : "M"}${x(point.n).toFixed(2)},${y(point[key]).toFixed(2)}`).join(" ");
+      chart.append(element("path", { d: path, fill: "none", stroke: color, "stroke-width": compact ? 3 : 4, "stroke-linejoin": "round" }));
+      for (const point of points) {
+        const marker = element("circle", { cx: x(point.n), cy: y(point[key]), r: point.n === total ? 5 : 3.5, fill: color, class: "chart-point" });
+        marker.append(element("title", {}, `${label}: ${fmt(point[key], 2)} seconds at ${fmt(point.n, 0)} integrals processed`));
+        chart.append(marker);
+      }
+    }
+    const sympy = data.trajectory;
+    const sympyPath = sympy.map((point, index) => `${index ? "L" : "M"}${x(point.n).toFixed(2)},${y(point.sympySeconds).toFixed(2)}`).join(" ");
+    chart.append(element("path", { d: sympyPath, fill: "none", stroke: "#3158b7", "stroke-width": compact ? 3 : 4, "stroke-linejoin": "round" }));
+    for (const point of sympy) {
+      const marker = element("circle", { cx: x(point.n), cy: y(point.sympySeconds), r: point.n === total ? 5 : 3.5, fill: "#3158b7", class: "chart-point" });
+      marker.append(element("title", {}, `SymPy: ${fmt(point.sympySeconds, 2)} seconds at ${fmt(point.n, 0)} integrals processed`));
+      chart.append(marker);
+    }
+    const note = document.getElementById("clock-chart-note");
+    if (note) note.textContent = logarithmic
+      ? "One logarithmic seconds scale: higher always means more seconds. Engineering Workspace is batch clock time; SymPy is saved summed per-integral time."
+      : `One linear seconds scale: Engineering Workspace clock totals are ${fmt(data.fullTotals.oneWorker.elapsedSeconds, 2)} and ${fmt(data.fullTotals.fourWorkers.elapsedSeconds, 2)} seconds, versus ${fmt(data.fullTotals.sympy.totalSeconds, 3)} saved summed seconds for SymPy. The timing methods differ.`;
+    chart.setAttribute("aria-label", logarithmic
+      ? "Three benchmark series on one logarithmic seconds scale"
+      : "Three benchmark series on one linear seconds scale");
   }
 
-  function drawFamilies(rows) {
+  function drawClockBars(rows) {
+    if (!clockBars) return;
+    clockBars.replaceChildren();
+    const compact = window.matchMedia("(max-width: 600px)").matches;
+    const width = compact ? 360 : 900, height = compact ? 380 : 390;
+    const left = compact ? 65 : 110, right = compact ? 58 : 95;
+    const top = 14, group = 50;
+    const maxClock = Math.max(1, ...rows.flatMap((row) => [row.oneWorker.elapsedSeconds, row.fourWorkers.elapsedSeconds]));
+    const scale = (width - left - right) / maxClock;
+    clockBars.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    rows.forEach((row, index) => {
+      const yy = top + index * group;
+      clockBars.append(element("text", { x: left - 8, y: yy + 22, "text-anchor": "end", class: "axis-label" }, `Batch ${row.batch}`));
+      for (const [key, color, offset] of [["oneWorker", "#168b7d", 5], ["fourWorkers", "#7752b5", 25]]) {
+        const value = row[key].elapsedSeconds;
+        const bar = element("rect", { x: left, y: yy + offset, width: value * scale, height: 14, rx: 3, fill: color });
+        bar.append(element("title", {}, `Batch ${row.batch} · ${key === "oneWorker" ? "1 worker" : "4 workers"}: ${fmt(value, 2)} seconds elapsed`));
+        clockBars.append(bar);
+        clockBars.append(element("text", { x: width - 4, y: yy + offset + 12, "text-anchor": "end", class: "axis-label" }, `${fmt(value, 2)} s`));
+      }
+    });
+    clockBars.append(element("text", { x: width / 2, y: height - 3, "text-anchor": "middle", class: "axis-title" }, "Actual elapsed clock time per batch · shorter is faster"));
+  }
+
+  function drawFamilyChart(rows) {
+    if (!familyChart) return;
     familyChart.replaceChildren();
     const compact = window.matchMedia("(max-width: 600px)").matches;
-    const W = compact ? 360 : 900, H = compact ? 470 : 460;
-    const left = compact ? 112 : 235, right = compact ? 82 : 90;
-    const top = compact ? 14 : 20, bottom = compact ? 42 : 42;
-    familyChart.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const plotW = W - left - right;
-    const groupH = (H - top - bottom) / rows.length;
-    const min = 0.01, max = 10000;
-    const xpos = (v) => left + (Math.log10(Math.max(min, Math.min(max, v))) - Math.log10(min)) /
-      (Math.log10(max) - Math.log10(min)) * plotW;
-    const ticks = compact ? [0.01, 1, 100, 10000] : [0.01, 0.1, 1, 10, 100, 1000, 10000];
-    for (const tick of ticks) {
-      const xx = xpos(tick);
-      familyChart.append(svgElement("line", { x1: xx, x2: xx, y1: top, y2: H - bottom, class: "grid-line" }));
-      appendText(familyChart, xx, H - bottom + (compact ? 15 : 19), tick < 1 ? String(tick) : fmt(tick, 0), compact ? "axis-label compact-axis-label" : "axis-label");
+    const width = compact ? 360 : 900, height = compact ? 490 : 470;
+    const left = compact ? 106 : 215, right = compact ? 76 : 110;
+    const top = 14, bottom = 38, group = (height - top - bottom) / rows.length;
+    const low = 0.01, high = 10000;
+    const x = (value) => left + (Math.log10(Math.max(low, Math.min(high, value))) - Math.log10(low)) / (Math.log10(high) - Math.log10(low)) * (width - left - right);
+    familyChart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    for (const value of (compact ? [0.01, 1, 100, 10000] : [0.01, 0.1, 1, 10, 100, 1000, 10000])) {
+      const xx = x(value);
+      familyChart.append(element("line", { x1: xx, x2: xx, y1: top, y2: height - bottom, class: "grid-line" }));
+      familyChart.append(element("text", { x: xx, y: height - bottom + 17, "text-anchor": "middle", class: "axis-label" }, String(value)));
     }
-    const platforms = [
-      ["engine", "bar-engine", "Engineering Workspace"],
-      ["sympy", "bar-sympy", "SymPy"],
-    ];
+    const names = { "Polynomial / rational": "Polynomial", "Algebraic radicals": "Radicals", "Trigonometric / hyperbolic": "Trig / hyp.", "Exponential / logarithmic": "Exp / log", "Inverse functions": "Inverse" };
     rows.forEach((row, i) => {
-      const center = top + i * groupH + groupH / 2;
-      const shortLabels = { "Polynomial / rational": "Polynomial", "Algebraic radicals": "Radicals", "Trigonometric / hyperbolic": "Trig / hyp.", "Exponential / logarithmic": "Exp / log", "Inverse functions": "Inverse" };
-      appendText(familyChart, left - (compact ? 7 : 12), center + 4, compact ? shortLabels[row.label] : row.label, compact ? "axis-label compact-family-label" : "axis-label", "end");
-      platforms.forEach(([key, css, name], j) => {
-        const stats = row.sample[key];
-        const yy = center - (compact ? 16 : 22) + j * (compact ? 13 : 15);
-        if (stats.averageMs == null) {
-          appendText(familyChart, left + 3, yy + 11, "No timing", "axis-label", "start");
-          return;
-        }
-        const x0 = xpos(min), x1 = xpos(stats.averageMs);
-        const rect = svgElement("rect", { x: x0, y: yy, width: Math.max(1, x1 - x0), height: compact ? 9 : 11, rx: 3, class: css });
-        rect.append(svgElement("title", {}, `${name}: ${fmt(stats.averageMs, 3)} ms mean; ${stats.completed}/${stats.attempted} returned; ${stats.timeouts} timed out`));
-        familyChart.append(rect);
-        if (compact) {
-          appendText(familyChart, W - 4, yy + 8, `${fmt(stats.averageMs, stats.averageMs >= 1000 ? 0 : 1)} ms`, "axis-label compact-value-label", "end");
-        } else {
-          appendText(familyChart, Math.min(W - right + 6, x1 + 6), yy + 10, `${fmt(stats.averageMs, 2)} ms`, "axis-label", "start");
-        }
+      const center = top + i * group + group / 2;
+      familyChart.append(element("text", { x: left - 8, y: center + 4, "text-anchor": "end", class: "axis-label" }, compact ? names[row.label] : row.label));
+      [["oneWorker", "#168b7d", "1 worker"], ["fourWorkers", "#7752b5", "4 workers"], ["sympy", "#3158b7", "SymPy"]].forEach(([key, color, label], j) => {
+        const stat = row.sample[key], yy = center - 21 + j * 15;
+        const xx = x(stat.averageMs);
+        const bar = element("rect", { x: left, y: yy, width: Math.max(1, xx - left), height: 10, rx: 3, fill: color });
+        bar.append(element("title", {}, `${label}: ${fmt(stat.averageMs, 3)} ms average; ${stat.completed}/${stat.attempted} completed`));
+        familyChart.append(bar);
+        familyChart.append(element("text", { x: width - 3, y: yy + 9, "text-anchor": "end", class: "axis-label" }, `${fmt(stat.averageMs, stat.averageMs >= 1000 ? 0 : 2)} ms`));
       });
     });
-    familyChart.append(svgElement("line", { x1: left, x2: W - right, y1: H - bottom, y2: H - bottom, stroke: "#738696" }));
-    appendText(familyChart, (left + W - right) / 2, H - (compact ? 8 : 5), compact ? "Mean milliseconds · log scale" : "Mean milliseconds per integral · log scale", compact ? "axis-title compact-axis-title" : "axis-title");
+    familyChart.append(element("text", { x: width / 2, y: height - 4, "text-anchor": "middle", class: "axis-title" }, "Mean milliseconds per integral · log scale"));
   }
 
   function renderTables(data) {
     batchBody.replaceChildren();
     for (const row of data.batchRows) {
       const tr = document.createElement("tr");
-      tr.append(tableCell(`Batch ${row.batch}`), tableCell(fmt(row.count, 0)),
-        tableCell(`${fmt(row.engine.completed, 0)}/${fmt(row.engine.attempted, 0)}`),
-        tableCell(`${fmt(row.engine.totalSeconds)} s`),
-        tableCell(`${fmt(row.sympy.completed, 0)}/${fmt(row.sympy.attempted, 0)}`),
-        tableCell(`${fmt(row.sympy.totalSeconds)} s`));
+      tr.append(cell(`Batch ${row.batch}`), cell(fmt(row.count, 0)),
+        cell(`${fmt(row.oneWorker.completed, 0)}/${fmt(row.count, 0)}`),
+        cell(`${fmt(row.oneWorker.elapsedSeconds, 2)} s`),
+        cell(`${fmt(row.fourWorkers.completed, 0)}/${fmt(row.count, 0)}`),
+        cell(`${fmt(row.fourWorkers.elapsedSeconds, 2)} s`),
+        cell(`${fmt(row.sympy.completed, 0)}/${fmt(row.count, 0)}`),
+        cell(`${fmt(row.sympy.totalSeconds, 3)} s`));
       batchBody.append(tr);
     }
     const total = data.fullTotals;
     const tr = document.createElement("tr");
     tr.className = "benchmark-total-row";
-    tr.append(tableCell("Total"), tableCell(fmt(total.engine.attempted, 0)),
-      tableCell(`${fmt(total.engine.completed, 0)}/${fmt(total.engine.attempted, 0)}`),
-      tableCell(`${fmt(total.engine.totalSeconds)} s`),
-      tableCell(`${fmt(total.sympy.completed, 0)}/${fmt(total.sympy.attempted, 0)}`),
-      tableCell(`${fmt(total.sympy.totalSeconds)} s`));
+    tr.append(cell("Total"), cell(fmt(total.oneWorker.attempted, 0)),
+      cell(`${fmt(total.oneWorker.completed, 0)}/${fmt(total.oneWorker.attempted, 0)}`),
+      cell(`${fmt(total.oneWorker.elapsedSeconds, 2)} s`),
+      cell(`${fmt(total.fourWorkers.completed, 0)}/${fmt(total.fourWorkers.attempted, 0)}`),
+      cell(`${fmt(total.fourWorkers.elapsedSeconds, 2)} s`),
+      cell(`${fmt(total.sympy.completed, 0)}/${fmt(total.sympy.attempted, 0)}`),
+      cell(`${fmt(total.sympy.totalSeconds, 3)} s`));
     batchBody.append(tr);
 
     familyBody.replaceChildren();
     for (const row of data.familyRows) {
       const trf = document.createElement("tr");
-      trf.append(tableCell(`${row.label} (${row.sampleCount} cases)`));
-      for (const key of ["engine", "sympy"]) {
-        trf.append(statsCell(row.sample[key]));
-      }
+      trf.append(cell(row.label),
+        cell(`${row.sample.oneWorker.completed}/${row.sampleCount}`),
+        cell(`${row.sample.fourWorkers.completed}/${row.sampleCount}`),
+        cell(`${row.sample.sympy.completed}/${row.sampleCount}`));
       familyBody.append(trf);
     }
   }
 
-  fetch("batch-3-9-benchmark.json?v=20261024-b39b")
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.json();
-    })
+  fetch("batch-3-9-benchmark.json?v=20261213-b39b-4988")
+    .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
     .then((data) => {
-      for (const [key, prefix] of [["engine", "engine"], ["sympy", "sympy"]]) {
-        const totals = data.fullTotals[key];
-        document.getElementById(`${prefix}-time-total`).textContent = duration(totals.totalSeconds);
-        document.getElementById(`${prefix}-result-total`).textContent = `${fmt(totals.completed, 0)} of ${fmt(totals.attempted, 0)} returned a result`;
-      }
-      drawCumulative(data);
-      drawFamilies(data.familyRows);
+      document.getElementById("one-worker-time-total").textContent = `${fmt(data.fullTotals.oneWorker.elapsedSeconds, 2)} seconds`;
+      document.getElementById("four-worker-time-total").textContent = `${fmt(data.fullTotals.fourWorkers.elapsedSeconds, 2)} seconds`;
+      document.getElementById("one-worker-engine-total").textContent = `Summed engine time: ${fmt(data.fullTotals.oneWorker.totalSeconds, 3)} s`;
+      document.getElementById("four-worker-engine-total").textContent = `Summed engine time: ${fmt(data.fullTotals.fourWorkers.totalSeconds, 3)} s`;
       renderTables(data);
-      scaleSelect?.addEventListener("change", () => drawCumulative(data));
-      let resizeTimer;
+      drawClockChart(data);
+      if (scaleSelect) scaleSelect.addEventListener("change", () => drawClockChart(data));
+      drawClockBars(data.batchRows);
+      drawFamilyChart(data.familyRows);
+      let timer;
       window.addEventListener("resize", () => {
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => { drawCumulative(data); drawFamilies(data.familyRows); }, 120);
+        clearTimeout(timer);
+        timer = setTimeout(() => { drawClockChart(data); drawClockBars(data.batchRows); drawFamilyChart(data.familyRows); }, 120);
       });
     })
-    // Keep the server-rendered benchmark values visible if the JSON request fails.
     .catch(() => {});
 })();
